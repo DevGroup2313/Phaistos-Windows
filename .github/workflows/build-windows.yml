@@ -195,6 +195,8 @@ jobs:
           New-Item -ItemType Directory -Force $full | Out-Null
           Copy-Item (Join-Path $env:RUNNER_TEMP "setup\$env:APP_FILE-Setup.exe") $full
           Move-Item (Join-Path $env:RUNNER_TEMP 'models') (Join-Path $full 'models')
+          # an app made by Fabrica may carry no built-in model (desktop_model.json "models": null): it fetches its models in Mentes
+          $want = Test-Path (Join-Path $full 'models\builtin.json')
           $log = Join-Path $env:RUNNER_TEMP 'install-1.log'
           $sw = [Diagnostics.Stopwatch]::StartNew()
           $ip = Start-Process -FilePath (Join-Path $full "$env:APP_FILE-Setup.exe") -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$log") -Wait -PassThru
@@ -206,12 +208,12 @@ jobs:
           $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$($env:APP_ID)_is1"
           $listed = Test-Path $key
           $ver = if ($listed) { (Get-ItemProperty $key).DisplayVersion } else { '' }
-          $models = Test-Path (Join-Path $inst 'models\builtin.json')
+          $models = (-not $want) -or (Test-Path (Join-Path $inst 'models\builtin.json'))
           $engine = Test-Path (Join-Path $inst 'engine\windows-x64\llama-server.exe')
           $kept = -not ($mine | Where-Object { -not (Test-Path $_) })
           Note "### Phaistos-Setup.exe: first install"
           Note ("* Installed in {0:N1} s (with the models folder beside it), exit code {1}" -f $sw.Elapsed.TotalSeconds, $ip.ExitCode)
-          Note "* Program: $(Test-Path $exe); engine beside it: $engine; built-in models: $models"
+          Note "* Program: $(Test-Path $exe); engine beside it: $engine; built-in models: $(if ($want) { $models } else { 'none carried (fetched in Mentes)' })"
           Note "* The Python version's files removed: $oldGone"
           Note "* Shortcuts now open: Desktop $tDesk; Start menu $tMenu"
           Note "* Listed in Settings, Apps: $listed (version $ver)"
@@ -222,7 +224,7 @@ jobs:
           # 4. the installed app's own test: its engine answers with a built-in model, its thinking model thinks,
           #    Velox's speed-up file is tried (for the record only), and it lends its models over the network
           $res = Join-Path $env:RUNNER_TEMP 'selftest.json'
-          $arg = @('--selftest-model', 'builtin', '--selftest-out', $res)
+          $arg = @('--selftest-model', $(if ($want) { 'builtin' } else { 'none' }), '--selftest-out', $res)
           $spd = Join-Path $env:RUNNER_TEMP 'speedup.gguf'
           try { Invoke-WebRequest -Uri "https://huggingface.co/LiquidAI/LFM2.5-1.2B-Instruct-DSpark-GGUF/resolve/main/LFM2.5-1.2B-Instruct-DSpark-Q4_K_M.gguf" -OutFile $spd -MaximumRetryCount 4 -RetryIntervalSec 5
                 if ((Get-FileHash $spd -Algorithm SHA256).Hash.ToLower() -ne "5cf9bb2947638dd74a47b486b817f407831c0da420aeebb6973fb66c25af51e4") { Remove-Item $spd } } catch { Write-Output "speed-up file not fetched: $_" }
@@ -281,7 +283,8 @@ jobs:
           $sw.Stop()
           $o = Join-Path $env:RUNNER_TEMP 'u.json'
           $p = Start-Process -FilePath $exe -ArgumentList @('--selftest-model', 'none', '--selftest-out', $o) -WorkingDirectory $inst -Wait -PassThru
-          $models = Test-Path (Join-Path $inst 'models\builtin.json')
+          $want = Test-Path (Join-Path $env:RUNNER_TEMP "full\$env:APP_FILE\models\builtin.json")
+          $models = (-not $want) -or (Test-Path (Join-Path $inst 'models\builtin.json'))
           $kept = -not ($mine | Where-Object { -not (Test-Path $_) })
           Note "### Phaistos-Setup.exe run again (an update)"
           Note ("* Updated in {0:N1} s, exit code {1}; the app starts its engine: {2}; built-in models kept: {3}; the user's own files kept: {4}" -f $sw.Elapsed.TotalSeconds, $ip.ExitCode, ($p.ExitCode -eq 0), $models, $kept)
