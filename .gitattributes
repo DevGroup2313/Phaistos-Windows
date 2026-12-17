@@ -1,3 +1,7 @@
 # Phaistos 3.26: the page stays byte for byte as it is in this repository on every computer. Without this rule a checkout on Windows
 # writes each line ending of the page as CR LF, so the page inside the Windows app was not the page of its release.
 phaistos.html -text
+
+# Phaistos 3.47: the files kept beside the page (the street of Babylon, carried-*.txt) stay byte for byte as they are in this repository
+# too, so the fingerprints the page names for them hold on every computer.
+carried-*.txt -text
