@@ -382,7 +382,15 @@ jobs:
 
       - name: Zip the copy with the models, and the portable exe
         run: |
-          cd "$RUNNER_TEMP/full" && 7z a -tzip -mx=1 "$RUNNER_TEMP/${APP_FILE}-Windows-with-models.zip" "$APP_FILE" > /dev/null
+          # 29 December 2026: Phaistos carries no built-in model (desktop_model.json "models": null since 3.18; the app fetches its models
+          # the first time it opens), so this copy held only the installer and an empty models folder, while the release's note said
+          # "The same installer with the two models beside it (about 2 GB), for a PC without internet". It is made only when the
+          # models are there, so no file on the Releases page promises what it does not hold.
+          if [ -f "$RUNNER_TEMP/full/$APP_FILE/models/builtin.json" ]; then
+            cd "$RUNNER_TEMP/full" && 7z a -tzip -mx=1 "$RUNNER_TEMP/${APP_FILE}-Windows-with-models.zip" "$APP_FILE" > /dev/null
+          else
+            echo "No built-in models in this build, so no copy with the models is made"
+          fi
           mkdir -p "$RUNNER_TEMP/portable/$APP_FILE"
           cp "$GITHUB_WORKSPACE/dist/$APP_FILE.exe" "$RUNNER_TEMP/portable/$APP_FILE/"
           cd "$RUNNER_TEMP/portable" && 7z a -tzip -mx=5 "$RUNNER_TEMP/${APP_FILE}-Windows-portable.zip" "$APP_FILE" > /dev/null
@@ -403,10 +411,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -- "$RUNNER_TEMP/setup/${APP_FILE}-Setup.exe" "${APP_FILE}-Setup.exe" \
-                 "$RUNNER_TEMP/${APP_FILE}-Windows-with-models.zip" "${APP_FILE}-Windows-with-models.zip" \
                  "$RUNNER_TEMP/${APP_FILE}-Windows-portable.zip" "${APP_FILE}-Windows-portable.zip"
           # R75: the Python-based package and the older name are retired
-          OBSOLETE="${APP_FILE}-Windows.zip ${APP_FILE}-Windows-no-model.zip" bash tools/publish_release.sh Windows "$@"
+          GONE="${APP_FILE}-Windows.zip ${APP_FILE}-Windows-no-model.zip"
+          # 29 December 2026: the copy with the models goes up only when this build made it (above); otherwise an older one is
+          # taken off the release, and its line leaves the release's notes with it
+          if [ -f "$RUNNER_TEMP/${APP_FILE}-Windows-with-models.zip" ]; then
+            set -- "$@" "$RUNNER_TEMP/${APP_FILE}-Windows-with-models.zip" "${APP_FILE}-Windows-with-models.zip"
+          else
+            GONE="$GONE ${APP_FILE}-Windows-with-models.zip"
+          fi
+          OBSOLETE="$GONE" bash tools/publish_release.sh Windows "$@"
 
       - name: Say where to download it
         shell: bash
