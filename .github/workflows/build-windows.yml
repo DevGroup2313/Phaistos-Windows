@@ -396,6 +396,66 @@ jobs:
           cd "$RUNNER_TEMP/portable" && 7z a -tzip -mx=5 "$RUNNER_TEMP/${APP_FILE}-Windows-portable.zip" "$APP_FILE" > /dev/null
           ls -la "$RUNNER_TEMP"/*.zip "$RUNNER_TEMP/setup"
 
+      # 4.13 (31 December 2026): Phaistos Full, with its own installer, made beside the Master edition with every build. Her words
+      # (30 December 2026): "Phaistos's Full and Master editions built and downloadable". Phaistos Full is the same page without the
+      # Author Studio and Selling these pages, made from this repository's own phaistos.html (stamped above) by tools/make_full.py. It is
+      # Phaistos itself (the same name, id and data folder), as Ingenium Full is Ingenium, so on a PC that has the Master edition it
+      # takes its place. Its own engine must start before its installer is made. If it cannot be made, that is said, and the Master
+      # edition is published all the same.
+      - name: Build Phaistos Full, with its installer
+        id: full
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          function Note($t) { Add-Content $env:GITHUB_STEP_SUMMARY $t; Write-Output $t }
+          $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) { Write-Output "::error::Inno Setup is missing"; exit 1 }
+          Note "### Phaistos Full, an app of its own"
+          $nx = Join-Path $env:RUNNER_TEMP 'engine-next\windows-x64'
+          $nextDef = @(); if (Test-Path (Join-Path $nx 'llama-server.exe')) { $nextDef = @("/DEngineNextDir=$nx") }
+          $w = Join-Path $env:RUNNER_TEMP 'ed-full'
+          if (Test-Path $w) { Remove-Item -Recurse -Force $w }
+          New-Item -ItemType Directory -Force $w | Out-Null
+          # the repository as it was built above (its spec, tools, installer and carried files), without the builds
+          Get-ChildItem -Force $PWD | Where-Object { $_.Name -notin @('dist', 'build', '.git') } | ForEach-Object { Copy-Item -Recurse -Force $_.FullName $w }
+          python tools/make_full.py phaistos.html (Join-Path $w 'phaistos.html')
+          if ($LASTEXITCODE -ne 0) { Write-Output "::error::Phaistos Full's page could not be made"; exit 1 }
+          Push-Location $w
+          $env:INGENIUM_ONEDIR = '1'
+          python -m PyInstaller --noconfirm --clean phaistos_win.spec
+          $code = $LASTEXITCODE
+          Remove-Item Env:INGENIUM_ONEDIR
+          Pop-Location
+          $dir = Join-Path $w "dist\$env:APP_FILE"
+          $exe = Join-Path $dir "$env:APP_FILE.exe"
+          if ($code -ne 0 -or -not (Test-Path $exe)) { Write-Output "::error::Phaistos Full could not be built"; exit 1 }
+          # its own engine must start: on a copy laid out as the installer lays it out (the engine beside the program)
+          $t = Join-Path $env:RUNNER_TEMP 'st-full'
+          if (Test-Path $t) { Remove-Item -Recurse -Force $t }
+          Copy-Item -Recurse $dir $t
+          New-Item -ItemType Directory -Force (Join-Path $t 'engine') | Out-Null
+          Copy-Item -Recurse (Join-Path $env:RUNNER_TEMP 'engine\windows-x64') (Join-Path $t 'engine\windows-x64')
+          $o = Join-Path $env:RUNNER_TEMP 'st-full.json'
+          $p = Start-Process -FilePath (Join-Path $t "$env:APP_FILE.exe") -ArgumentList @('--selftest-model', 'none', '--selftest-out', $o) -WorkingDirectory $t -Wait -PassThru
+          if ($p.ExitCode -ne 0) { if (Test-Path $o) { Get-Content $o }; Write-Output "::error::Phaistos Full did not start its engine"; exit 1 }
+          Remove-Item -Recurse -Force $t -ErrorAction SilentlyContinue
+          $out = Join-Path $env:RUNNER_TEMP 'setup-full'
+          & $iscc /Qp "/DAppName=$env:APP_NAME" "/DAppFile=$env:APP_FILE" "/DAppIdent=$env:APP_ID" `
+            "/DAppVersion=$env:INGENIUM_VERSION" "/DVerNum=$env:INGENIUM_VERNUM" "/DRepoDir=$w" `
+            "/DSrcDir=$dir" "/DEngineDir=$(Join-Path $env:RUNNER_TEMP 'engine\windows-x64')" `
+            "/DOutDir=$out" @nextDef installer\Phaistos.iss
+          if ($LASTEXITCODE -ne 0) { Write-Output "::error::the installer for Phaistos Full could not be made"; exit 1 }
+          $setup = Get-Item (Join-Path $out "$env:APP_FILE-Setup.exe")
+          Copy-Item -Force $setup.FullName (Join-Path $env:RUNNER_TEMP 'Phaistos-Full-Setup.exe')
+          $sha = (Get-FileHash (Join-Path $w 'phaistos.html') -Algorithm SHA256).Hash.ToLower()
+          Note ("* Phaistos-Full-Setup.exe: {0:N1} MB; it starts its engine; its page's fingerprint (SHA-256) {1}; it installs as {2} (Phaistos itself, so it takes the Master edition's place on a PC that has it)" -f ($setup.Length / 1MB), $sha, $env:APP_FILE)
+
+      - name: When Phaistos Full could not be built, say so
+        if: steps.full.outcome == 'failure'
+        run: |
+          echo "::warning::Phaistos Full could not be built: the Master edition is published"
+          echo "* **Phaistos Full could not be built this time** (see the step above); the Master edition is published." >> "$GITHUB_STEP_SUMMARY"
+
       # 29 December 2026, the owner's standing rule: every app downloads the same way, so each build's page keeps the app under Artifacts
       - name: Keep the app with this build (under Artifacts on this page, as the owner's other apps keep theirs)
         continue-on-error: true
@@ -403,6 +463,16 @@ jobs:
         with:
           name: phaistos-windows-setup
           path: ${{ runner.temp }}/setup/${{ env.APP_FILE }}-Setup.exe
+          if-no-files-found: warn
+          compression-level: 0
+
+      - name: Keep Phaistos Full with this build (under Artifacts)
+        if: steps.full.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2, runs on Node.js 24
+        with:
+          name: phaistos-full-windows-setup
+          path: ${{ runner.temp }}/Phaistos-Full-Setup.exe
           if-no-files-found: warn
           compression-level: 0
 
@@ -421,6 +491,8 @@ jobs:
           else
             GONE="$GONE ${APP_FILE}-Windows-with-models.zip"
           fi
+          # 4.13: Phaistos Full's installer, beside the Master edition's (made above)
+          if [ -f "$RUNNER_TEMP/Phaistos-Full-Setup.exe" ]; then set -- "$@" "$RUNNER_TEMP/Phaistos-Full-Setup.exe" "Phaistos-Full-Setup.exe"; fi
           OBSOLETE="$GONE" bash tools/publish_release.sh Windows "$@"
 
       - name: Say where to download it
@@ -428,3 +500,4 @@ jobs:
         run: |
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "**Download:** [the Releases page](https://github.com/${GITHUB_REPOSITORY}/releases/latest) · or **phaistos-windows-setup** under Artifacts on this page" >> "$GITHUB_STEP_SUMMARY"
+          echo "Phaistos Full: **Phaistos-Full-Setup.exe** on [the Releases page](https://github.com/${GITHUB_REPOSITORY}/releases/latest) · or **phaistos-full-windows-setup** under Artifacts on this page" >> "$GITHUB_STEP_SUMMARY"
